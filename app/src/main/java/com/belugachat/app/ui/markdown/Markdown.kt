@@ -52,7 +52,8 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.belugachat.app.ui.theme.MonoStyle
+import com.belugachat.app.ui.theme.LocalMonoStyle
+import com.belugachat.app.ui.theme.LocalTextScale
 import kotlinx.coroutines.delay
 import org.commonmark.ext.gfm.tables.TableBlock
 import org.commonmark.ext.gfm.tables.TableCell
@@ -153,15 +154,16 @@ private fun ListBlock(node: Node, ordered: Boolean, start: Int, color: Color) {
 private fun InlineText(node: Node, style: TextStyle, modifier: Modifier = Modifier) {
     val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
     val linkColor = MaterialTheme.colorScheme.primary
-    val annotated = remember(node, style, codeBg, linkColor) { inlines(node, codeBg, linkColor) }
+    val textScale = LocalTextScale.current
+    val annotated = remember(node, style, codeBg, linkColor, textScale) { inlines(node, codeBg, linkColor, textScale) }
     Text(annotated, style = style, modifier = modifier)
 }
 
-private fun inlines(node: Node, codeBg: Color, linkColor: Color): AnnotatedString = buildAnnotatedString {
+private fun inlines(node: Node, codeBg: Color, linkColor: Color, textScale: Float = 1.0f): AnnotatedString = buildAnnotatedString {
     fun walk(n: Node) {
         when (n) {
             is MdText -> append(n.literal)
-            is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg, fontSize = 12.5.sp)) { append(" ${n.literal} ") }
+            is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg, fontSize = (12.5f * textScale).sp)) { append(" ${n.literal} ") }
             is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { n.children().forEach(::walk) }
             is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { n.children().forEach(::walk) }
             is Link -> withLink(LinkAnnotation.Url(n.destination, TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)))) {
@@ -223,7 +225,7 @@ fun CodeBlock(code: String, language: String) {
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Box(Modifier.horizontalScroll(rememberScrollState()).padding(12.dp)) {
-            Text(code, style = MonoStyle.copy(color = MaterialTheme.colorScheme.onSurface), softWrap = false)
+            Text(code, style = LocalMonoStyle.current.copy(color = MaterialTheme.colorScheme.onSurface), softWrap = false)
         }
     }
 }
@@ -245,6 +247,7 @@ private fun TableView(table: TableBlock, color: Color) {
     val border = MaterialTheme.colorScheme.outlineVariant
     val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
     val linkColor = MaterialTheme.colorScheme.primary
+    val textScale = LocalTextScale.current
     Box(Modifier.horizontalScroll(rememberScrollState())) {
         Column(Modifier.border(1.dp, border, RoundedCornerShape(8.dp))) {
             rows.forEachIndexed { index, (header, cells) ->
@@ -252,7 +255,7 @@ private fun TableView(table: TableBlock, color: Color) {
                     for (col in 0 until columns) {
                         val cell = cells.getOrNull(col)
                         Text(
-                            cell?.let { inlines(it, codeBg, linkColor) } ?: AnnotatedString(""),
+                            cell?.let { inlines(it, codeBg, linkColor, textScale) } ?: AnnotatedString(""),
                             style = MaterialTheme.typography.bodyMedium.copy(color = color, fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal),
                             modifier = Modifier.width(widths[col]).padding(horizontal = 10.dp, vertical = 8.dp),
                         )

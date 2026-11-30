@@ -2,10 +2,11 @@ package com.belugachat.app.llm
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -69,17 +70,23 @@ class OpenAiClient(
                 .post(payload.toString().toRequestBody("application/json".toMediaType()))
                 .build(),
         )
-        currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
-        call.execute().use { response ->
-            if (!response.isSuccessful) {
-                val body = response.body?.string().orEmpty()
-                throw ProviderException(errorMessage(response.code, body), response.code)
+        val ctx = currentCoroutineContext()
+        ctx.ensureActive()
+        val response = call.awaitCancellable()
+        withCallCancellation(call, response) {
+            response.use { res ->
+                if (!res.isSuccessful) {
+                    val body = res.body?.string().orEmpty()
+                    throw ProviderException(errorMessage(res.code, body), res.code)
+                }
+                val translator = OpenAiStreamTranslator()
+                readSse(res.body!!.source(), shouldContinue = { ctx.isActive }) { sse ->
+                    ctx.ensureActive()
+                    for (event in translator.translate(sse.data)) emit(event)
+                }
+                ctx.ensureActive()
+                for (event in translator.finish()) emit(event)
             }
-            val translator = OpenAiStreamTranslator()
-            readSse(response.body!!.source()) { sse ->
-                for (event in translator.translate(sse.data)) emit(event)
-            }
-            for (event in translator.finish()) emit(event)
         }
     }.flowOn(Dispatchers.IO)
 

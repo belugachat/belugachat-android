@@ -50,7 +50,7 @@ class GenerationService : Service() {
         if (watcher == null) {
             watcher = scope.launch {
                 // The grace period covers regenerate, where one run ends just before the next begins.
-                container.engine.live.map { it.isEmpty() }.distinctUntilChanged().collectLatest { idle ->
+                container.engine.live.map { live -> live.values.none { !it.stopping } }.distinctUntilChanged().collectLatest { idle ->
                     if (idle) { delay(STOP_GRACE_MS); stopSelf() }
                 }
             }

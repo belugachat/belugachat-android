@@ -18,11 +18,14 @@ import com.belugachat.app.ui.chat.ChatScreen
 import com.belugachat.app.ui.chat.ChatViewModel
 import com.belugachat.app.ui.components.UpdateDialog
 import com.belugachat.app.ui.settings.AddProviderScreen
+import com.belugachat.app.ui.settings.AgentsScreen
 import com.belugachat.app.ui.settings.AnalyticsScreen
+import com.belugachat.app.ui.settings.AppearanceScreen
 import com.belugachat.app.ui.settings.ManageChatsScreen
 import com.belugachat.app.ui.settings.ManageViewModel
 import com.belugachat.app.ui.settings.MarketplaceScreen
 import com.belugachat.app.ui.settings.McpScreen
+import com.belugachat.app.ui.settings.MemoryScreen
 import com.belugachat.app.ui.settings.PromptScreen
 import com.belugachat.app.ui.settings.ProviderScreen
 import com.belugachat.app.ui.settings.ProvidersScreen
@@ -54,6 +57,7 @@ fun AppNav(chat: ChatViewModel, manage: ManageViewModel) {
                 onConnectDeepSeek = { nav.navigate("provider/new?preset=deepseek") },
                 onAddProvider = { nav.navigate("providers/add") },
                 onOpenMarketplace = { nav.navigate("marketplace") },
+                onOpenAgents = { nav.navigate("agents") },
             )
         }
         composable("settings") { SettingsHome(manage, back) { nav.navigate(it) } }
@@ -73,6 +77,9 @@ fun AppNav(chat: ChatViewModel, manage: ManageViewModel) {
             ProviderScreen(manage, id, "custom", back) { }
         }
         composable("prompt") { PromptScreen(manage, back) }
+        composable("agents") { AgentsScreen(manage, back) }
+        composable("memory") { MemoryScreen(manage, back) }
+        composable("appearance") { AppearanceScreen(manage, back) }
         composable("tools") { ToolsScreen(manage, back) }
         composable("mcp") { McpScreen(manage, back) { nav.navigate("marketplace") } }
         composable("skills") { SkillsScreen(manage, back, onOpen = { nav.navigate("skill/$it") }) { nav.navigate("marketplace") } }

@@ -2,7 +2,9 @@ package com.belugachat.app.data
 
 import android.content.Context
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -36,6 +38,11 @@ data class AppSettings(
     val lastModelId: String? = null,
     val reasoning: String = Reasoning.DEFAULT,
     val theme: String = "system",
+    val accent: String = "arctic",
+    val textScale: Float = 1.0f,
+    val highContrast: Boolean = false,
+    val pureBlack: Boolean = false,
+    val memoryEnabled: Boolean = true,
     val marketplaces: Set<String> = DEFAULT_MARKETPLACES,
     val lastUpdateCheckMs: Long = 0L,
     val dismissedUpdateVersion: String? = null,
@@ -50,6 +57,11 @@ class SettingsStore(private val context: Context) {
         val model = stringPreferencesKey("last_model")
         val reasoning = stringPreferencesKey("reasoning")
         val theme = stringPreferencesKey("theme")
+        val accent = stringPreferencesKey("accent")
+        val textScale = floatPreferencesKey("text_scale")
+        val highContrast = booleanPreferencesKey("high_contrast")
+        val pureBlack = booleanPreferencesKey("pure_black")
+        val memoryEnabled = booleanPreferencesKey("memory_enabled")
         val marketplaces = stringSetPreferencesKey("marketplaces")
         val lastUpdateCheckMs = longPreferencesKey("last_update_check_ms")
         val dismissedUpdateVersion = stringPreferencesKey("dismissed_update_version")
@@ -65,6 +77,11 @@ class SettingsStore(private val context: Context) {
         lastModelId = this[Keys.model],
         reasoning = this[Keys.reasoning] ?: Reasoning.DEFAULT,
         theme = this[Keys.theme] ?: "system",
+        accent = this[Keys.accent] ?: "arctic",
+        textScale = (this[Keys.textScale] ?: 1.0f).coerceIn(0.85f, 1.50f),
+        highContrast = this[Keys.highContrast] ?: false,
+        pureBlack = this[Keys.pureBlack] ?: false,
+        memoryEnabled = this[Keys.memoryEnabled] ?: true,
         marketplaces = this[Keys.marketplaces] ?: DEFAULT_MARKETPLACES,
         lastUpdateCheckMs = this[Keys.lastUpdateCheckMs] ?: 0L,
         dismissedUpdateVersion = this[Keys.dismissedUpdateVersion],
@@ -72,6 +89,18 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setSystemPrompt(value: String) = context.dataStore.edit { it[Keys.prompt] = value }
     suspend fun setTheme(value: String) = context.dataStore.edit { it[Keys.theme] = value }
+    suspend fun setAccent(value: String) = context.dataStore.edit { it[Keys.accent] = value }
+    suspend fun setTextScale(value: Float) = context.dataStore.edit { it[Keys.textScale] = value.coerceIn(0.85f, 1.50f) }
+    suspend fun setHighContrast(value: Boolean) = context.dataStore.edit { it[Keys.highContrast] = value }
+    suspend fun setPureBlack(value: Boolean) = context.dataStore.edit { it[Keys.pureBlack] = value }
+    suspend fun setMemoryEnabled(value: Boolean) = context.dataStore.edit { it[Keys.memoryEnabled] = value }
+    suspend fun resetAppearance() = context.dataStore.edit {
+        it[Keys.theme] = "system"
+        it[Keys.accent] = "arctic"
+        it[Keys.textScale] = 1.0f
+        it[Keys.highContrast] = false
+        it[Keys.pureBlack] = false
+    }
     suspend fun setReasoning(value: String) = context.dataStore.edit { it[Keys.reasoning] = value }
     suspend fun setMarketplaces(value: Set<String>) = context.dataStore.edit { it[Keys.marketplaces] = value }
     suspend fun setLastUpdateCheckMs(ms: Long) = context.dataStore.edit { it[Keys.lastUpdateCheckMs] = ms }

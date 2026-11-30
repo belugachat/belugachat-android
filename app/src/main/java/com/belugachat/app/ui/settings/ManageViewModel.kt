@@ -5,9 +5,12 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.belugachat.app.container
+import com.belugachat.app.data.AgentEntity
 import com.belugachat.app.data.AppSettings
 import com.belugachat.app.data.DEFAULT_SYSTEM_PROMPT
 import com.belugachat.app.data.McpServerEntity
+import com.belugachat.app.data.MemoryCategory
+import com.belugachat.app.data.MemoryEntity
 import com.belugachat.app.data.ModelEntity
 import com.belugachat.app.data.ProviderEntity
 import com.belugachat.app.data.SkillEntity
@@ -30,6 +33,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.UUID
 
 class ManageViewModel(app: Application) : AndroidViewModel(app) {
     private val c = app.container
@@ -43,6 +47,8 @@ class ManageViewModel(app: Application) : AndroidViewModel(app) {
     val skills = c.extensions.skills.state(emptyList())
     val installed = c.extensions.installed.state(emptyList())
     val conversations = c.db.chats().observeConversations().state(emptyList())
+    val memories = c.db.memories().observeMemories().state(emptyList())
+    val agents = c.db.agents().observeAgents().state(emptyList())
 
     val busy = MutableStateFlow(false)
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -58,6 +64,66 @@ class ManageViewModel(app: Application) : AndroidViewModel(app) {
     fun savePrompt(text: String) = work { c.settings.setSystemPrompt(text.ifBlank { DEFAULT_SYSTEM_PROMPT }); notify("Default prompt saved.") }
     fun resetPrompt() = work { c.settings.setSystemPrompt(DEFAULT_SYSTEM_PROMPT) }
     fun setTheme(mode: String) = work { c.settings.setTheme(mode) }
+    fun setAccent(accent: String) = work { c.settings.setAccent(accent) }
+    fun setTextScale(scale: Float) = viewModelScope.launch { c.settings.setTextScale(scale) }
+    fun setHighContrast(enabled: Boolean) = work { c.settings.setHighContrast(enabled) }
+    fun setPureBlack(enabled: Boolean) = work { c.settings.setPureBlack(enabled) }
+    fun resetAppearance() = work { c.settings.resetAppearance(); notify("Appearance reset to defaults.") }
+
+    // ---- Memory ----
+    fun setMemoryEnabled(enabled: Boolean) = work { c.settings.setMemoryEnabled(enabled) }
+
+    fun saveMemory(id: String?, content: String, category: String) = work {
+        val cleaned = content.trim().replace(Regex("\\s+"), " ").take(500)
+        if (cleaned.isEmpty()) throw IllegalArgumentException("Enter a memory note.")
+        val existing = id?.let { c.db.memories().memory(it) }
+        val now = System.currentTimeMillis()
+        c.db.memories().upsertMemory(
+            MemoryEntity(
+                id = existing?.id ?: UUID.randomUUID().toString(),
+                content = cleaned,
+                category = MemoryCategory.normalize(category),
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now,
+            ),
+        )
+        notify(if (existing == null) "Memory saved." else "Memory updated.")
+    }
+
+    fun deleteMemory(memory: MemoryEntity) = work {
+        c.db.memories().deleteMemory(memory.id)
+    }
+
+    fun clearMemories() = work {
+        c.db.memories().deleteAll()
+        notify("All memories cleared.")
+    }
+
+    // ---- Agents ----
+    fun saveAgent(id: String?, name: String, instructions: String) = work {
+        val cleanName = name.trim()
+        val cleanInstructions = instructions.trim()
+        if (cleanName.isEmpty() || cleanInstructions.isEmpty()) {
+            throw IllegalArgumentException("Enter both an agent name and instructions.")
+        }
+        val existing = id?.let { c.db.agents().agent(it) }
+        val now = System.currentTimeMillis()
+        c.db.agents().upsertAgent(
+            AgentEntity(
+                id = existing?.id ?: UUID.randomUUID().toString(),
+                name = cleanName,
+                instructions = cleanInstructions,
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now,
+            ),
+        )
+        notify(if (existing == null) "Agent “$cleanName” created." else "Agent “$cleanName” updated.")
+    }
+
+    fun deleteAgent(agent: AgentEntity) = work {
+        c.db.agents().deleteAgent(agent.id)
+        notify("Deleted agent “${agent.name}”.")
+    }
 
     // ---- Providers ----
     fun maskedKey(provider: ProviderEntity) = c.providers.maskedKey(provider)

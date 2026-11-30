@@ -2,6 +2,7 @@ package com.belugachat.app.chat
 
 import com.belugachat.app.data.AppDatabase
 import com.belugachat.app.data.ConversationEntity
+import com.belugachat.app.data.MemoryEntity
 import com.belugachat.app.data.MessageEntity
 import com.belugachat.app.data.MessageStatus
 import com.belugachat.app.data.Part
@@ -27,6 +28,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -34,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -48,7 +52,12 @@ import java.util.concurrent.ConcurrentHashMap
 class NoModelException : Exception("Choose a model first. Add an API key in Settings → Providers if you haven't yet.")
 
 /** A response that is being generated right now. */
-data class LiveRun(val conversationId: String, val messageId: String, val parts: List<Part>)
+data class LiveRun(
+    val conversationId: String,
+    val messageId: String,
+    val parts: List<Part>,
+    val stopping: Boolean = false,
+)
 
 /** Creates messages, drives the model ↔ tool loop and keeps the message tree consistent. */
 class ChatEngine(
@@ -67,6 +76,7 @@ class ChatEngine(
     val deleted: SharedFlow<String> = _deleted.asSharedFlow()
     private val jobs = ConcurrentHashMap<String, Job>()
     private val approvals = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+    private val conversationApprovals = ConcurrentHashMap<String, MutableSet<String>>()
     private val alwaysAllowed = ConcurrentHashMap.newKeySet<String>()
 
     suspend fun createConversation(
@@ -74,17 +84,19 @@ class ChatEngine(
         modelId: String?,
         reasoning: String,
         systemPrompt: String? = null,
+        agentId: String? = null,
     ): ConversationEntity {
         val now = System.currentTimeMillis()
         val conversation = ConversationEntity(
             id = UUID.randomUUID().toString(), title = NEW_TITLE, createdAt = now, updatedAt = now,
             systemPrompt = systemPrompt, providerId = providerId, modelId = modelId, reasoning = reasoning,
+            agentId = agentId,
         )
         chats.upsertConversation(conversation)
         return conversation
     }
 
-    fun isRunning(conversationId: String) = jobs.containsKey(conversationId)
+    fun isRunning(conversationId: String) = _live.value[conversationId]?.let { !it.stopping } == true
 
     suspend fun send(conversationId: String, text: String, files: List<Part.File>) {
         val conversation = chats.conversation(conversationId) ?: return
@@ -120,6 +132,13 @@ class ChatEngine(
     }
 
     fun stop(conversationId: String) {
+        _live.update { map ->
+            val current = map[conversationId]
+            if (current != null && !current.stopping) map + (conversationId to current.copy(stopping = true)) else map
+        }
+        conversationApprovals.remove(conversationId)?.forEach { callId ->
+            approvals.remove(callId)?.cancel()
+        }
         jobs[conversationId]?.cancel()
     }
 
@@ -176,18 +195,23 @@ class ChatEngine(
             val path = MessageTree.path(all, assistant.parentId)
             val supportsNativePdf = provider.kind == ProviderKind.ANTHROPIC || provider.preset in setOf("openai", "openrouter")
             val history = History.build(path) { attachments.toContent(it, allowBinaryPdf = supportsNativePdf) }
-            val activeTools = tools.active()
+            val currentSettings = settings.current()
+            val activeTools = tools.active(memoryEnabled = currentSettings.memoryEnabled)
             val skills = if (activeTools.any { it.name == "view_skill" }) extensions.enabledSkills() else emptyList()
+            val memories = if (currentSettings.memoryEnabled) db.memories().memories() else emptyList()
             val lastUserText = path.lastOrNull()?.parts?.plainText().orEmpty()
             val mode = AgentMode.detect(lastUserText)
             val autonomous = AgentMode.isAutonomous(mode)
+            val agentPrompt = conversation.agentId?.let { db.agents().agent(it)?.instructions }
+            val basePrompt = resolveBasePrompt(agentPrompt, conversation.systemPrompt, defaultPrompt)
             val system = buildString {
-                append(systemPrompt(conversation.systemPrompt ?: defaultPrompt, skills, lastUserText))
+                append(buildSystemPrompt(basePrompt, skills, lastUserText, currentSettings.memoryEnabled, memories))
                 AgentMode.instructions(mode)?.let { append("\n\n").append(it) }
             }
             val maxRounds = AgentMode.maxRounds(mode)
 
             for (round in 1..maxRounds) {
+                currentCoroutineContext().ensureActive()
                 val request = LlmRequest(
                     model = modelId,
                     system = system,
@@ -214,6 +238,7 @@ class ChatEngine(
                 }
 
                 client.stream(request).collect { event ->
+                    currentCoroutineContext().ensureActive()
                     when (event) {
                         is StreamEvent.TextDelta -> {
                             finishThinking()
@@ -251,6 +276,7 @@ class ChatEngine(
                         publish(snapshot())
                     }
                 }
+                currentCoroutineContext().ensureActive()
                 finishThinking()
                 publish(snapshot())
                 inputTokens += roundIn
@@ -267,7 +293,9 @@ class ChatEngine(
                 }
                 persist(MessageStatus.STREAMING)
                 for (call in calls) {
+                    currentCoroutineContext().ensureActive()
                     runTool(
+                        conversationId = conversation.id,
                         call = call,
                         active = activeTools,
                         parts = parts,
@@ -289,8 +317,14 @@ class ChatEngine(
             withContext(NonCancellable) { finalizeTools(parts); persist(status) }
             throw e
         } catch (e: Exception) {
-            status = MessageStatus.ERROR
-            error = e.message ?: e.javaClass.simpleName
+            if (!currentCoroutineContext().isActive || _live.value[conversation.id]?.stopping == true) {
+                status = MessageStatus.STOPPED
+                error = null
+                withContext(NonCancellable) { finalizeTools(parts); persist(status) }
+            } else {
+                status = MessageStatus.ERROR
+                error = e.message ?: e.javaClass.simpleName
+            }
         }
         finalizeTools(parts)
         persist(status)
@@ -298,6 +332,7 @@ class ChatEngine(
     }
 
     private suspend fun runTool(
+        conversationId: String,
         call: Part.ToolCall,
         active: List<AppTool>,
         parts: MutableList<Part>,
@@ -319,8 +354,14 @@ class ChatEngine(
         if (!tool.autoApprove && tool.name !in alwaysAllowed && !autoInMode) {
             val decision = CompletableDeferred<Boolean>()
             approvals[call.id] = decision
+            conversationApprovals.computeIfAbsent(conversationId) { ConcurrentHashMap.newKeySet() }.add(call.id)
             replace(call.copy(status = ToolStatus.AWAITING_APPROVAL))
-            val approved = try { decision.await() } finally { approvals.remove(call.id) }
+            val approved = try {
+                decision.await()
+            } finally {
+                approvals.remove(call.id)
+                conversationApprovals[conversationId]?.remove(call.id)
+            }
             if (!approved) {
                 replace(call.copy(status = ToolStatus.REJECTED, result = "The user declined to run this tool.", isError = true))
                 return
@@ -449,13 +490,9 @@ class ChatEngine(
         }
     }
 
-    private fun systemPrompt(base: String, skills: List<SkillEntity>, lastUserText: String): String = buildString {
-        append(base.trim())
-        append("\n\nToday's date is ${LocalDate.now()}.")
-        appendSkillsSection(skills, lastUserText, mentionedPrefix = "The user invoked the skill")
+    private fun publish(run: LiveRun) = _live.update { current ->
+        if (current[run.conversationId]?.stopping == true) current else current + (run.conversationId to run)
     }
-
-    private fun publish(run: LiveRun) = _live.update { it + (run.conversationId to run) }
 
     // ---- Conversation management ----
 
@@ -562,6 +599,50 @@ class ChatEngine(
             append("Keep it concise and do not mention this prompt.\n\n")
             append("Today's date is ${LocalDate.now()}.")
             appendSkillsSection(skills, task, mentionedPrefix = "The task invoked the skill")
+        }
+
+        internal fun resolveBasePrompt(
+            agentInstructions: String?,
+            conversationPrompt: String?,
+            defaultPrompt: String,
+        ): String = agentInstructions ?: conversationPrompt ?: defaultPrompt
+
+        internal fun buildSystemPrompt(
+            base: String,
+            skills: List<SkillEntity>,
+            lastUserText: String,
+            memoryEnabled: Boolean = false,
+            memories: List<MemoryEntity> = emptyList(),
+        ): String = buildString {
+            append(base.trim())
+            append("\n\nToday's date is ${LocalDate.now()}.")
+            appendSkillsSection(skills, lastUserText, mentionedPrefix = "The user invoked the skill")
+            if (memoryEnabled) {
+                appendMemoriesSection(memories)
+            }
+        }
+
+        private fun sanitizeMemoryXml(value: String): String = value
+            .replace(Regex("</user_memories>", RegexOption.IGNORE_CASE), "&lt;/user_memories&gt;")
+            .replace(Regex("</memory_instructions>", RegexOption.IGNORE_CASE), "&lt;/memory_instructions&gt;")
+
+        internal fun StringBuilder.appendMemoriesSection(memories: List<MemoryEntity>) {
+            append("\n\n<memory_instructions>\n")
+            append("Persistent memory is enabled. When the user shares durable preferences, personal facts, or ongoing project details, ")
+            append("call save_memory with a concise self-contained note. Use search_memory to look up older notes, and delete_memory ")
+            append("if a stored note is outdated or wrong. Never store API keys, passwords, or sensitive secrets.\n")
+            append("</memory_instructions>")
+            if (memories.isEmpty()) return
+            append("\n\n<user_memories>\n")
+            var chars = 0
+            for (memory in memories.take(30)) {
+                val safe = sanitizeMemoryXml(memory.content.replace(Regex("\\s+"), " ").trim())
+                val line = "- [id:${memory.id.take(8)}] (${memory.category}) $safe\n"
+                if (chars + line.length > 4000) break
+                append(line)
+                chars += line.length
+            }
+            append("</user_memories>")
         }
 
         private fun sanitizeSkillXml(value: String): String = value

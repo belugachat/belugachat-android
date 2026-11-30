@@ -21,8 +21,8 @@ android {
         applicationId = "com.belugachat.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "ENABLE_SELF_UPDATE", "true")
         buildConfigField("String", "GITHUB_REPO", "\"belugachat/belugachat-android\"")

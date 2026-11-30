@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -33,25 +36,32 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -71,6 +81,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.belugachat.app.R
+import com.belugachat.app.data.AgentEntity
 import com.belugachat.app.data.Role
 import com.belugachat.app.ui.components.ConfirmDialog
 import com.belugachat.app.ui.components.TextFieldDialog
@@ -85,6 +96,7 @@ fun ChatScreen(
     onConnectDeepSeek: () -> Unit,
     onAddProvider: () -> Unit,
     onOpenMarketplace: () -> Unit,
+    onOpenAgents: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -105,10 +117,13 @@ fun ChatScreen(
     val attachments by vm.attachments.collectAsState()
     val attaching by vm.attaching.collectAsState()
     val skills by vm.skills.collectAsState()
+    val agents by vm.agents.collectAsState()
+    val selectedAgent by vm.selectedAgent.collectAsState()
     val settings by vm.settings.collectAsState()
     val chatPrompt by vm.chatPrompt.collectAsState()
 
     var showModels by remember { mutableStateOf(false) }
+    var showAgentMenu by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var editingPrompt by remember { mutableStateOf(false) }
@@ -137,44 +152,132 @@ fun ChatScreen(
     ) {
         Scaffold(
             topBar = {
-                CenterAlignedTopAppBar(
+                TopAppBar(
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawer.open() } }) {
                             Icon(Icons.Outlined.Menu, "Chats")
                         }
                     },
                     title = {
-                        Surface(
-                            onClick = { showModels = true },
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.height(34.dp),
+                        val hasCustom = selectedAgent != null || !chatPrompt.isNullOrBlank()
+                        val agentLabel = selectedAgent?.name ?: if (!chatPrompt.isNullOrBlank()) "Custom" else "Default"
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Row(
-                                Modifier.padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                            Surface(
+                                onClick = { showModels = true },
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.weight(1f, fill = false).height(34.dp),
                             ) {
-                                Icon(
-                                    painterResource(R.drawable.ic_beluga_mark),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    selected?.model?.displayName ?: "Choose a model",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                Spacer(Modifier.width(2.dp))
-                                Icon(
-                                    Icons.Outlined.ExpandMore,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Row(
+                                    Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_beluga_mark),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        selected?.model?.displayName ?: "Choose model",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    Spacer(Modifier.width(2.dp))
+                                    Icon(
+                                        Icons.Outlined.ExpandMore,
+                                        contentDescription = "Select model",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Box {
+                                Surface(
+                                    onClick = { showAgentMenu = true },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (hasCustom) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier.widthIn(max = 128.dp).height(34.dp),
+                                ) {
+                                    Row(
+                                        Modifier.padding(start = 9.dp, end = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.SmartToy,
+                                            contentDescription = null,
+                                            tint = if (hasCustom) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            agentLabel,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (hasCustom) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        Icon(
+                                            Icons.Outlined.ExpandMore,
+                                            contentDescription = "Select agent",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = if (hasCustom) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                DropdownMenu(expanded = showAgentMenu, onDismissRequest = { showAgentMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Default") },
+                                        trailingIcon = {
+                                            if (!hasCustom) Icon(Icons.Outlined.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                        },
+                                        onClick = {
+                                            showAgentMenu = false
+                                            vm.selectAgent(null)
+                                        },
+                                    )
+                                    if (agents.isNotEmpty()) {
+                                        HorizontalDivider()
+                                        agents.forEach { agent ->
+                                            val isSelected = selectedAgent?.id == agent.id
+                                            DropdownMenuItem(
+                                                text = { Text(agent.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                leadingIcon = { Icon(Icons.Outlined.SmartToy, null, Modifier.size(18.dp)) },
+                                                trailingIcon = {
+                                                    if (isSelected) Icon(Icons.Outlined.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                                },
+                                                onClick = {
+                                                    showAgentMenu = false
+                                                    vm.selectAgent(agent)
+                                                },
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("Edit instructions…") },
+                                        leadingIcon = { Icon(Icons.Outlined.Tune, null, Modifier.size(18.dp)) },
+                                        onClick = {
+                                            showAgentMenu = false
+                                            editingPrompt = true
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Manage agents") },
+                                        leadingIcon = { Icon(Icons.Outlined.Settings, null, Modifier.size(18.dp)) },
+                                        onClick = {
+                                            showAgentMenu = false
+                                            onOpenAgents()
+                                        },
+                                    )
+                                }
                             }
                         }
                     },
@@ -221,7 +324,7 @@ fun ChatScreen(
                             }
                         }
                     },
-                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 )
             },
             snackbarHost = { SnackbarHost(snackbar) },
@@ -251,8 +354,10 @@ fun ChatScreen(
                     skills = skills,
                     running = running,
                     selectedPreset = selected?.provider?.preset,
-                    hasCustomPrompt = !chatPrompt.isNullOrBlank(),
+                    hasCustomPrompt = !chatPrompt.isNullOrBlank() || selectedAgent != null,
+                    memoryEnabled = settings.memoryEnabled,
                     onEditInstructions = { editingPrompt = true },
+                    onToggleMemory = vm::toggleMemory,
                     onAttach = vm::attach,
                     onRemove = vm::removeAttachment,
                     onSend = vm::send,
@@ -270,15 +375,108 @@ fun ChatScreen(
         TextFieldDialog("Rename chat", conv.title, "Title", onConfirm = { vm.rename(conv, it) }, onDismiss = { renaming = false })
     }
     if (editingPrompt) {
-        TextFieldDialog(
-            "Chat instructions", chatPrompt ?: settings.systemPrompt, "System prompt for this chat",
-            singleLine = false, onConfirm = { vm.setChatPrompt(if (it.trim() == settings.systemPrompt.trim()) null else it) },
+        ChatInstructionsDialog(
+            initialInstructions = chatPrompt ?: settings.systemPrompt,
+            currentAgent = selectedAgent,
+            hasOverride = selectedAgent != null || !chatPrompt.isNullOrBlank(),
+            onReset = {
+                vm.selectAgent(null)
+                editingPrompt = false
+            },
+            onSave = { instructions, agentName ->
+                val updateId = if (selectedAgent != null && agentName != null && agentName.trim() == selectedAgent?.name) {
+                    selectedAgent?.id
+                } else {
+                    null
+                }
+                vm.saveChatInstructions(instructions, agentName, updateId)
+                editingPrompt = false
+            },
             onDismiss = { editingPrompt = false },
         )
     }
     if (deleting && conv != null) {
         ConfirmDialog("Delete chat?", "“${conv.title}” and all its branches will be deleted.", "Delete", { vm.delete(conv) }, { deleting = false })
     }
+}
+
+@Composable
+private fun ChatInstructionsDialog(
+    initialInstructions: String,
+    currentAgent: AgentEntity?,
+    hasOverride: Boolean,
+    onReset: () -> Unit,
+    onSave: (String, String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var instructions by remember { mutableStateOf(initialInstructions) }
+    var saveAsAgent by remember { mutableStateOf(currentAgent != null) }
+    var agentName by remember { mutableStateOf(currentAgent?.name.orEmpty()) }
+    val valid = !saveAsAgent || (agentName.isNotBlank() && instructions.isNotBlank())
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Chat instructions") },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    when {
+                        currentAgent != null -> "Active agent: ${currentAgent.name}"
+                        hasOverride -> "Using custom instructions for this chat"
+                        else -> "Using default system prompt"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = instructions,
+                    onValueChange = { instructions = it },
+                    label = { Text("System prompt for this chat") },
+                    shape = RoundedCornerShape(14.dp),
+                    minLines = 4,
+                    maxLines = 9,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Save as reusable agent",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(checked = saveAsAgent, onCheckedChange = { saveAsAgent = it })
+                }
+                if (saveAsAgent) {
+                    OutlinedTextField(
+                        value = agentName,
+                        onValueChange = { agentName = it },
+                        label = { Text("Agent name") },
+                        placeholder = { Text("e.g., Code Reviewer") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (hasOverride) {
+                    TextButton(onClick = onReset) { Text("Reset") }
+                }
+                TextButton(
+                    onClick = { onSave(instructions, if (saveAsAgent) agentName else null) },
+                    enabled = valid,
+                ) { Text("Save") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -400,6 +598,7 @@ private fun Welcome(
                 "Search the web for today's top news",
                 "/goal Plan a product launch end to end",
                 "/deepsearch Compare the best phones for me",
+                "/skill-creator Create a skill for my workflow",
             ).forEach { suggestion ->
                 Surface(
                     onClick = { onSuggestion(suggestion) },

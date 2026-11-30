@@ -41,10 +41,10 @@ Instead of paying $20/month for a single AI subscription, Beluga Chat lets you *
 ## Why People Use Beluga Chat
 
 - **All your favorite AI models in one app** — Built-in presets for **DeepSeek** (including DeepSeek V4.1 Flash & V4 Pro reasoning support), **Anthropic Claude**, **OpenAI GPT**, **Google Gemini**, **Mistral**, **OpenRouter**, **Groq**, **xAI**, **Deploy.com**, **Z.ai**, and any custom OpenAI- or Anthropic-compatible server.
-- **Calm, familiar interface** — Clean Arctic Light and neutral charcoal Dark themes designed for comfortable long-form reading, with collapsible reasoning blocks (`Thought for Xs`), crisp code blocks with one-tap copy, and formatted tables.
-- **Edit, regenerate, and branch chats** — Fix a typo in an earlier message, try a different answer, flip between versions (`‹ 1/2 ›`), or branch off into a fresh conversation from any reply.
-- **Photos, documents & web search** — Attach photos from your camera or gallery, PDFs, Word (`.docx`) files, or text/code files. Turn on built-in **Web Search** when you want up-to-date answers from the internet.
-- **Power features when you want them** — Type `/` for autonomous `/goal` and `/deepsearch` modes, connect remote **MCP servers**, import custom **Skills**, and track your token usage in Settings.
+- **Calm, familiar interface** — Clean Arctic Light, neutral charcoal Dark, and Pure Black OLED themes with **Appearance & Accessibility** customization (6 accent palettes, High Contrast mode, and `85%`–`150%` text scaling), collapsible reasoning blocks (`Thought for Xs`), crisp code blocks with one-tap copy, and formatted tables.
+- **Edit, regenerate, branch & Instant Stop** — Fix a typo in an earlier message, try a different answer, flip between versions (`‹ 1/2 ›`), branch off into a fresh conversation from any reply, or use **Instant Stop** to halt streaming responses or tool calls cleanly.
+- **Photos, documents & web search** — Attach photos from your camera or gallery, PDFs, Word (`.docx`), Excel (`.xlsx`), or text/code files. Turn on built-in **Web Search** when you want up-to-date answers from the internet.
+- **Power features when you want them** — Type `/` for autonomous `/goal`, `/deepsearch`, and `/skill-creator` modes, enable private on-device **Persistent Memory**, create and switch **Saved Agents** from the top bar, connect remote **MCP servers**, import custom **Skills**, and track your token usage in Settings.
 
 ---
 

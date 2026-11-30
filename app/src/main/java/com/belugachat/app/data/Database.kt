@@ -59,6 +59,7 @@ data class ConversationEntity(
     /** Null means "use the default system prompt from Settings". */
     val systemPrompt: String? = null,
     val reasoning: String = Reasoning.DEFAULT,
+    val agentId: String? = null,
 )
 
 object Reasoning {
@@ -137,6 +138,44 @@ data class ToolPrefEntity(
     @PrimaryKey val toolKey: String,
     val enabled: Boolean,
     val autoApprove: Boolean,
+)
+
+object MemoryCategory {
+    const val GENERAL = "general"
+    const val PREFERENCE = "preference"
+    const val FACT = "fact"
+    const val PROJECT = "project"
+    val all = listOf(GENERAL, PREFERENCE, FACT, PROJECT)
+
+    fun normalize(value: String?): String {
+        val cleaned = value?.trim()?.lowercase()
+        return if (cleaned in all) cleaned!! else GENERAL
+    }
+
+    fun label(category: String): String = when (category) {
+        PREFERENCE -> "Preference"
+        FACT -> "Fact"
+        PROJECT -> "Project"
+        else -> "General"
+    }
+}
+
+@Entity(tableName = "memories")
+data class MemoryEntity(
+    @PrimaryKey val id: String,
+    val content: String,
+    val category: String = MemoryCategory.GENERAL,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+@Entity(tableName = "agents")
+data class AgentEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val instructions: String,
+    val createdAt: Long,
+    val updatedAt: Long,
 )
 
 data class ModelUsage(val modelId: String, val messages: Int, val inputTokens: Long, val outputTokens: Long)
@@ -390,18 +429,65 @@ interface ExtensionDao {
     suspend fun upsertToolPref(pref: ToolPrefEntity)
 }
 
+@Dao
+interface MemoryDao {
+    @Query("SELECT * FROM memories ORDER BY updatedAt DESC")
+    fun observeMemories(): Flow<List<MemoryEntity>>
+
+    @Query("SELECT * FROM memories ORDER BY updatedAt DESC")
+    suspend fun memories(): List<MemoryEntity>
+
+    @Query(
+        "SELECT * FROM memories WHERE content LIKE '%' || :query || '%' OR category LIKE '%' || :query || '%' ORDER BY updatedAt DESC LIMIT 30",
+    )
+    suspend fun search(query: String): List<MemoryEntity>
+
+    @Query("SELECT * FROM memories WHERE id = :id")
+    suspend fun memory(id: String): MemoryEntity?
+
+    @Upsert
+    suspend fun upsertMemory(memory: MemoryEntity)
+
+    @Query("DELETE FROM memories WHERE id = :id")
+    suspend fun deleteMemory(id: String)
+
+    @Query("DELETE FROM memories")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface AgentDao {
+    @Query("SELECT * FROM agents ORDER BY updatedAt DESC")
+    fun observeAgents(): Flow<List<AgentEntity>>
+
+    @Query("SELECT * FROM agents ORDER BY updatedAt DESC")
+    suspend fun agents(): List<AgentEntity>
+
+    @Query("SELECT * FROM agents WHERE id = :id")
+    suspend fun agent(id: String): AgentEntity?
+
+    @Upsert
+    suspend fun upsertAgent(agent: AgentEntity)
+
+    @Query("DELETE FROM agents WHERE id = :id")
+    suspend fun deleteAgent(id: String)
+}
+
 @Database(
     entities = [
         ProviderEntity::class, ModelEntity::class, ConversationEntity::class, MessageEntity::class,
         McpServerEntity::class, SkillEntity::class, InstalledItemEntity::class, ToolPrefEntity::class,
+        MemoryEntity::class, AgentEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun providers(): ProviderDao
     abstract fun chats(): ChatDao
     abstract fun extensions(): ExtensionDao
+    abstract fun memories(): MemoryDao
+    abstract fun agents(): AgentDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -410,9 +496,21 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE conversations ADD COLUMN agentId TEXT")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `memories` (`id` TEXT NOT NULL, `content` TEXT NOT NULL, `category` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `agents` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `instructions` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "beluga-chat.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

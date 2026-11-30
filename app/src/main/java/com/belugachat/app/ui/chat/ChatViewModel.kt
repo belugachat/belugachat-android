@@ -9,6 +9,7 @@ import com.belugachat.app.chat.AttachmentStore
 import com.belugachat.app.chat.ChatEngine
 import com.belugachat.app.chat.MessageTree
 import com.belugachat.app.container
+import com.belugachat.app.data.AgentEntity
 import com.belugachat.app.data.AppSettings
 import com.belugachat.app.data.ConversationEntity
 import com.belugachat.app.data.MessageEntity
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 data class ThreadItem(
     val message: MessageEntity,
@@ -54,6 +56,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     val settings = c.settings.settings.state(AppSettings())
     val providers = c.providers.providers.state(emptyList())
     val skills: StateFlow<List<SkillEntity>> = c.extensions.skills.map { list -> list.filter { it.enabled } }.state(emptyList())
+    val agents: StateFlow<List<AgentEntity>> = c.db.agents().observeAgents().state(emptyList())
 
     val models: StateFlow<List<ModelChoice>> = combine(c.providers.providers, c.providers.models) { providers, models ->
         val byId = providers.filter { it.enabled }.associateBy { it.id }
@@ -67,18 +70,26 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val messages = conversationId
         .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else chats.observeMessages(id) }
 
-    val running: StateFlow<Boolean> = combine(conversationId, c.engine.live) { id, live -> id != null && live.containsKey(id) }.state(false)
+    val running: StateFlow<Boolean> = combine(conversationId, c.engine.live) { id, live ->
+        id != null && live[id]?.stopping == false
+    }.state(false)
 
     val thread: StateFlow<List<ThreadItem>> = combine(conversation, messages, c.engine.live) { conv, all, live ->
         if (conv == null) return@combine emptyList()
         val run = live[conv.id]
         MessageTree.path(all, conv.activeLeafId).map { message ->
-            val streaming = run?.messageId == message.id
+            val isLiveMsg = run?.messageId == message.id
+            val streaming = isLiveMsg && !run!!.stopping
+            val displayMessage = if (isLiveMsg && run!!.stopping) {
+                message.copy(status = MessageStatus.STOPPED)
+            } else {
+                message
+            }
             ThreadItem(
-                message = message,
-                parts = if (streaming) run!!.parts else message.parts,
+                message = displayMessage,
+                parts = if (isLiveMsg) run!!.parts else message.parts,
                 siblings = MessageTree.siblings(all, message),
-                streaming = streaming || (message.status == MessageStatus.STREAMING && run != null),
+                streaming = streaming || (message.status == MessageStatus.STREAMING && run != null && !run.stopping),
             )
         }
     }.state(emptyList())
@@ -87,9 +98,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val pendingModel = MutableStateFlow<Pair<String, String>?>(null)
     private val pendingReasoning = MutableStateFlow<String?>(null)
     private val pendingPrompt = MutableStateFlow<String?>(null)
+    private val pendingAgentId = MutableStateFlow<String?>(null)
 
-    val chatPrompt: StateFlow<String?> = combine(conversation, pendingPrompt) { conv, pending ->
-        conv?.systemPrompt ?: pending
+    val selectedAgentId: StateFlow<String?> = combine(conversation, pendingAgentId) { conv, pending ->
+        conv?.agentId ?: pending
+    }.state(null)
+
+    val selectedAgent: StateFlow<AgentEntity?> = combine(selectedAgentId, agents) { id, list ->
+        id?.let { target -> list.firstOrNull { it.id == target } }
+    }.state(null)
+
+    val chatPrompt: StateFlow<String?> = combine(conversation, pendingPrompt, selectedAgent) { conv, pending, agent ->
+        agent?.instructions ?: conv?.systemPrompt ?: pending
     }.state(null)
 
     val selectedModel: StateFlow<ModelChoice?> = combine(conversation, pendingModel, settings, models, providers) { conv, pending, s, models, providerList ->
@@ -148,6 +168,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         pendingModel.value = null
         pendingReasoning.value = null
         pendingPrompt.value = null
+        pendingAgentId.value = null
     }
 
     fun newChat() = open(null)
@@ -168,9 +189,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     choice.provider.id,
                     choice.model.modelId,
                     reasoning.value,
-                    systemPrompt = pendingPrompt.value,
+                    systemPrompt = selectedAgent.value?.instructions ?: pendingPrompt.value,
+                    agentId = pendingAgentId.value,
                 )
                 pendingPrompt.value = null
+                pendingAgentId.value = null
                 id = conv.id
                 conversationId.value = id
             }
@@ -276,8 +299,66 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun setChatPrompt(prompt: String?) = launchSafe {
         val cleaned = prompt?.takeIf { it.isNotBlank() }
         val conv = conversation.value
-        if (conv != null) chats.updateConversation(conv.copy(systemPrompt = cleaned))
-        else pendingPrompt.value = cleaned
+        if (conv != null) chats.updateConversation(conv.copy(agentId = null, systemPrompt = cleaned))
+        else {
+            pendingAgentId.value = null
+            pendingPrompt.value = cleaned
+        }
+    }
+
+    fun selectAgent(agent: AgentEntity?) = launchSafe {
+        val conv = conversation.value
+        if (conv != null) {
+            chats.updateConversation(conv.copy(agentId = agent?.id, systemPrompt = agent?.instructions))
+        } else {
+            pendingAgentId.value = agent?.id
+            pendingPrompt.value = agent?.instructions
+        }
+    }
+
+    fun saveChatInstructions(instructions: String, saveAsAgentName: String?, updateAgentId: String? = null) = launchSafe {
+        val trimmed = instructions.trim()
+        val agentName = saveAsAgentName?.trim().orEmpty()
+        if (agentName.isNotEmpty()) {
+            if (trimmed.isEmpty()) {
+                notify("Enter instructions before saving an agent.")
+                return@launchSafe
+            }
+            val existing = updateAgentId?.let { c.db.agents().agent(it) }
+            val now = System.currentTimeMillis()
+            val saved = AgentEntity(
+                id = existing?.id ?: UUID.randomUUID().toString(),
+                name = agentName,
+                instructions = trimmed,
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now,
+            )
+            c.db.agents().upsertAgent(saved)
+            val conv = conversation.value
+            if (conv != null) {
+                chats.updateConversation(conv.copy(agentId = saved.id, systemPrompt = saved.instructions))
+            } else {
+                pendingAgentId.value = saved.id
+                pendingPrompt.value = saved.instructions
+            }
+            notify("Saved agent “${saved.name}”.")
+        } else {
+            val isDefault = trimmed.isEmpty() || trimmed == settings.value.systemPrompt.trim()
+            val cleaned = if (isDefault) null else trimmed
+            val conv = conversation.value
+            if (conv != null) {
+                chats.updateConversation(conv.copy(agentId = null, systemPrompt = cleaned))
+            } else {
+                pendingAgentId.value = null
+                pendingPrompt.value = cleaned
+            }
+        }
+    }
+
+    fun toggleMemory() = launchSafe {
+        val next = !settings.value.memoryEnabled
+        c.settings.setMemoryEnabled(next)
+        notify(if (next) "Memory turned on." else "Memory turned off.")
     }
 
     suspend fun exportMarkdown(): Pair<String, String>? = conversationId.value?.let { c.engine.exportMarkdown(it) }

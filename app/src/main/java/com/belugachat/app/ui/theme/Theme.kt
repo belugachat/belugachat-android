@@ -2,6 +2,7 @@ package com.belugachat.app.ui.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -162,14 +163,208 @@ private val AppTypography = Typography().let { base ->
 val MonoStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.5.sp)
 
 val LocalDarkTheme = staticCompositionLocalOf { false }
+val LocalTextScale = staticCompositionLocalOf { 1.0f }
+val LocalMonoStyle = staticCompositionLocalOf { MonoStyle }
+
+data class AccentOption(
+    val id: String,
+    val label: String,
+    val lightPrimary: Color,
+    val lightOnPrimary: Color,
+    val lightContainer: Color,
+    val lightOnContainer: Color,
+    val darkPrimary: Color,
+    val darkOnPrimary: Color,
+    val darkContainer: Color,
+    val darkOnContainer: Color,
+)
+
+object AccentPalettes {
+    val presets: List<AccentOption> = listOf(
+        AccentOption(
+            id = "arctic",
+            label = "Arctic Blue",
+            lightPrimary = Color(0xFF3B6BFF),
+            lightOnPrimary = Color(0xFFFFFFFF),
+            lightContainer = Color(0xFFEEF3FF),
+            lightOnContainer = Color(0xFF1E3A8A),
+            darkPrimary = Color(0xFF6B93FF),
+            darkOnPrimary = Color(0xFF0B1120),
+            darkContainer = Color(0xFF1E2B4D),
+            darkOnContainer = Color(0xFFDBEAFE),
+        ),
+        AccentOption(
+            id = "emerald",
+            label = "Emerald",
+            lightPrimary = Color(0xFF0F766E),
+            lightOnPrimary = Color(0xFFFFFFFF),
+            lightContainer = Color(0xFFCCFBF1),
+            lightOnContainer = Color(0xFF134E4A),
+            darkPrimary = Color(0xFF2DD4BF),
+            darkOnPrimary = Color(0xFF042F2E),
+            darkContainer = Color(0xFF115E59),
+            darkOnContainer = Color(0xFFCCFBF1),
+        ),
+        AccentOption(
+            id = "violet",
+            label = "Violet",
+            lightPrimary = Color(0xFF6D28D9),
+            lightOnPrimary = Color(0xFFFFFFFF),
+            lightContainer = Color(0xFFEDE9FE),
+            lightOnContainer = Color(0xFF4C1D95),
+            darkPrimary = Color(0xFFA78BFA),
+            darkOnPrimary = Color(0xFF1E1B4B),
+            darkContainer = Color(0xFF3B2378),
+            darkOnContainer = Color(0xFFEDE9FE),
+        ),
+        AccentOption(
+            id = "amber",
+            label = "Warm Amber",
+            lightPrimary = Color(0xFFB45309),
+            lightOnPrimary = Color(0xFFFFFFFF),
+            lightContainer = Color(0xFFFEF3C7),
+            lightOnContainer = Color(0xFF78350F),
+            darkPrimary = Color(0xFFFBBF24),
+            darkOnPrimary = Color(0xFF1C1917),
+            darkContainer = Color(0xFF452A0D),
+            darkOnContainer = Color(0xFFFEF3C7),
+        ),
+        AccentOption(
+            id = "rose",
+            label = "Rose",
+            lightPrimary = Color(0xFFBE123C),
+            lightOnPrimary = Color(0xFFFFFFFF),
+            lightContainer = Color(0xFFFFE4E6),
+            lightOnContainer = Color(0xFF881337),
+            darkPrimary = Color(0xFFFB7185),
+            darkOnPrimary = Color(0xFF2A0914),
+            darkContainer = Color(0xFF5F132B),
+            darkOnContainer = Color(0xFFFFE4E6),
+        ),
+        AccentOption(
+            id = "mono",
+            label = "Monochrome",
+            lightPrimary = Color(0xFF18181B),
+            lightOnPrimary = Color(0xFFFFFFFF),
+            lightContainer = Color(0xFFE4E4E7),
+            lightOnContainer = Color(0xFF18181B),
+            darkPrimary = Color(0xFFF4F4F5),
+            darkOnPrimary = Color(0xFF18181B),
+            darkContainer = Color(0xFF27272A),
+            darkOnContainer = Color(0xFFF4F4F5),
+        ),
+    )
+
+    fun byId(id: String): AccentOption = presets.firstOrNull { it.id == id } ?: presets.first()
+
+    fun labelFor(id: String): String = byId(id).label
+}
+
+fun belugaColorScheme(
+    dark: Boolean,
+    accent: String = "arctic",
+    highContrast: Boolean = false,
+    pureBlack: Boolean = false,
+): ColorScheme {
+    val base = if (dark) Dark else Light
+    val palette = AccentPalettes.byId(accent)
+    var scheme = if (dark) {
+        base.copy(
+            primary = palette.darkPrimary,
+            onPrimary = palette.darkOnPrimary,
+            primaryContainer = palette.darkContainer,
+            onPrimaryContainer = palette.darkOnContainer,
+        )
+    } else {
+        base.copy(
+            primary = palette.lightPrimary,
+            onPrimary = palette.lightOnPrimary,
+            primaryContainer = palette.lightContainer,
+            onPrimaryContainer = palette.lightOnContainer,
+        )
+    }
+
+    if (pureBlack && dark) {
+        scheme = scheme.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF0A0B0E),
+            surfaceContainer = Color(0xFF12141A),
+            surfaceContainerHigh = Color(0xFF1A1D26),
+            surfaceContainerHighest = Color(0xFF242834),
+        )
+    }
+
+    if (highContrast) {
+        scheme = if (dark) {
+            scheme.copy(
+                onBackground = Color.White,
+                onSurface = Color.White,
+                onSurfaceVariant = Color(0xFFD1D5DB),
+                outline = Color(0xFF9CA3AF),
+                outlineVariant = Color(0xFF6B7280),
+            )
+        } else {
+            scheme.copy(
+                onBackground = Color.Black,
+                onSurface = Color.Black,
+                onSurfaceVariant = Color(0xFF1F2937),
+                outline = Color(0xFF475569),
+                outlineVariant = Color(0xFF94A3B8),
+            )
+        }
+    }
+
+    return scheme
+}
+
+private fun TextStyle.scaled(factor: Float): TextStyle = copy(
+    fontSize = if (fontSize.isSp) (fontSize.value * factor).sp else fontSize,
+    lineHeight = if (lineHeight.isSp) (lineHeight.value * factor).sp else lineHeight,
+)
+
+fun belugaTypography(scale: Float): Typography {
+    val s = scale.coerceIn(0.85f, 1.50f)
+    if (s == 1.0f) return AppTypography
+    return AppTypography.copy(
+        displayLarge = AppTypography.displayLarge.scaled(s),
+        displayMedium = AppTypography.displayMedium.scaled(s),
+        displaySmall = AppTypography.displaySmall.scaled(s),
+        headlineLarge = AppTypography.headlineLarge.scaled(s),
+        headlineMedium = AppTypography.headlineMedium.scaled(s),
+        headlineSmall = AppTypography.headlineSmall.scaled(s),
+        titleLarge = AppTypography.titleLarge.scaled(s),
+        titleMedium = AppTypography.titleMedium.scaled(s),
+        titleSmall = AppTypography.titleSmall.scaled(s),
+        bodyLarge = AppTypography.bodyLarge.scaled(s),
+        bodyMedium = AppTypography.bodyMedium.scaled(s),
+        bodySmall = AppTypography.bodySmall.scaled(s),
+        labelLarge = AppTypography.labelLarge.scaled(s),
+        labelMedium = AppTypography.labelMedium.scaled(s),
+        labelSmall = AppTypography.labelSmall.scaled(s),
+    )
+}
 
 @Composable
-fun BelugaChatTheme(mode: String, content: @Composable () -> Unit) {
+fun BelugaChatTheme(
+    mode: String,
+    accent: String = "arctic",
+    textScale: Float = 1.0f,
+    highContrast: Boolean = false,
+    pureBlack: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     val dark = when (mode) {
         "dark" -> true
         "light" -> false
         else -> isSystemInDarkTheme()
     }
+    val clampedScale = textScale.coerceIn(0.85f, 1.50f)
+    val colorScheme = belugaColorScheme(dark, accent, highContrast, pureBlack)
+    val typography = belugaTypography(clampedScale)
+    val mono = MonoStyle.scaled(clampedScale)
+
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -180,7 +375,11 @@ fun BelugaChatTheme(mode: String, content: @Composable () -> Unit) {
             }
         }
     }
-    CompositionLocalProvider(LocalDarkTheme provides dark) {
-        MaterialTheme(colorScheme = if (dark) Dark else Light, typography = AppTypography, content = content)
+    CompositionLocalProvider(
+        LocalDarkTheme provides dark,
+        LocalTextScale provides clampedScale,
+        LocalMonoStyle provides mono,
+    ) {
+        MaterialTheme(colorScheme = colorScheme, typography = typography, content = content)
     }
 }

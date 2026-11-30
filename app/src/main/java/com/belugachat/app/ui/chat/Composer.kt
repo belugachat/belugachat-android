@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -75,7 +76,9 @@ fun Composer(
     running: Boolean,
     selectedPreset: String?,
     hasCustomPrompt: Boolean,
+    memoryEnabled: Boolean = true,
     onEditInstructions: () -> Unit,
+    onToggleMemory: () -> Unit = {},
     onAttach: (List<android.net.Uri>) -> Unit,
     onRemove: (Part.File) -> Unit,
     onSend: () -> Unit,
@@ -119,15 +122,29 @@ fun Composer(
         if (commandSuggestions.isNotEmpty()) {
             Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                 Column {
-                    commandSuggestions.forEach { (command, _) ->
+                    commandSuggestions.forEach { (command, description) ->
                         Row(
                             Modifier.fillMaxWidth().clickable { applyCommand(command) }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                            Icon(
+                                if (command == "/skill-creator") Icons.Outlined.AutoStories else Icons.Outlined.AutoAwesome,
+                                null,
+                                Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
                             Spacer(Modifier.width(10.dp))
-                            Text(command, style = MaterialTheme.typography.labelLarge)
+                            Column {
+                                Text(command, style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -280,12 +297,32 @@ fun Composer(
                                     onEditInstructions()
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text("Memory") },
+                                leadingIcon = { Icon(Icons.Outlined.Psychology, null) },
+                                trailingIcon = {
+                                    Text(
+                                        if (memoryEnabled) "On" else "Off",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (memoryEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                onClick = {
+                                    menu = false
+                                    onToggleMemory()
+                                },
+                            )
                             HorizontalDivider()
                             AgentMode.suggestions.forEach { (command, _) ->
-                                val label = command.removePrefix("/").replaceFirstChar { it.uppercase() }
+                                val label = AgentMode.menuLabel(command)
                                 DropdownMenuItem(
                                     text = { Text(label) },
-                                    leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (command == "/skill-creator") Icons.Outlined.AutoStories else Icons.Outlined.AutoAwesome,
+                                            null,
+                                        )
+                                    },
                                     onClick = {
                                         menu = false
                                         applyCommand(command)

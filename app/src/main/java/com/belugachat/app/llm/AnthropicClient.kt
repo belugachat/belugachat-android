@@ -2,10 +2,11 @@ package com.belugachat.app.llm
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -59,15 +60,20 @@ class AnthropicClient(
             .auth()
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
         val call = http.newCall(builder.build())
-        currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
-        call.execute().use { response ->
-            if (!response.isSuccessful) {
-                val body = response.body?.string().orEmpty()
-                throw ProviderException(errorMessage(response.code, body), response.code)
-            }
-            val translator = AnthropicStreamTranslator()
-            readSse(response.body!!.source()) { sse ->
-                for (event in translator.translate(sse)) emit(event)
+        val ctx = currentCoroutineContext()
+        ctx.ensureActive()
+        val response = call.awaitCancellable()
+        withCallCancellation(call, response) {
+            response.use { res ->
+                if (!res.isSuccessful) {
+                    val body = res.body?.string().orEmpty()
+                    throw ProviderException(errorMessage(res.code, body), res.code)
+                }
+                val translator = AnthropicStreamTranslator()
+                readSse(res.body!!.source(), shouldContinue = { ctx.isActive }) { sse ->
+                    ctx.ensureActive()
+                    for (event in translator.translate(sse)) emit(event)
+                }
             }
         }
     }.flowOn(Dispatchers.IO)

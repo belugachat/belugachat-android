@@ -37,12 +37,19 @@ class SseParser {
     }
 }
 
-/** Reads every SSE event from [source] until it is exhausted. */
-inline fun readSse(source: BufferedSource, onEvent: (SseEvent) -> Unit) {
+/** Reads every SSE event from [source] until it is exhausted or [shouldContinue] returns false. */
+inline fun readSse(
+    source: BufferedSource,
+    shouldContinue: () -> Boolean = { true },
+    onEvent: (SseEvent) -> Unit,
+) {
     val parser = SseParser()
-    while (true) {
+    while (shouldContinue()) {
         val line = source.readUtf8Line() ?: break
+        if (!shouldContinue()) break
         parser.feed(line)?.let(onEvent)
     }
-    parser.flush()?.let(onEvent)
+    if (shouldContinue()) {
+        parser.flush()?.let(onEvent)
+    }
 }

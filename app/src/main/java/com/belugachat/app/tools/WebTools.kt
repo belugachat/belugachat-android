@@ -2,8 +2,11 @@ package com.belugachat.app.tools
 
 import com.belugachat.app.ext.McpClient
 import com.belugachat.app.llm.Http
+import com.belugachat.app.llm.awaitCancellable
+import com.belugachat.app.llm.withCallCancellation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -69,9 +72,13 @@ class WebTools(
             .header("user-agent", userAgent)
             .post(FormBody.Builder().add("q", query).build())
             .build()
-        val html = http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IllegalStateException("Search failed: HTTP ${response.code}")
-            response.body?.string().orEmpty()
+        val call = http.newCall(request)
+        val response = call.awaitCancellable()
+        val html = withCallCancellation(call, response) {
+            response.use { res ->
+                if (!res.isSuccessful) throw IllegalStateException("Search failed: HTTP ${res.code}")
+                res.body?.string().orEmpty()
+            }
         }
         val results = Jsoup.parse(html).select(".result").mapNotNull { result ->
             val link = result.selectFirst(".result__a") ?: return@mapNotNull null
@@ -94,6 +101,7 @@ class WebTools(
         var redirects = 0
 
         while (true) {
+            coroutineContext.ensureActive()
             val validatedAddresses = validateHost(currentUrl.host)
             val hopClient = fetchHttp.newBuilder()
                 .dns(
@@ -108,38 +116,43 @@ class WebTools(
                 )
                 .build()
             val request = Request.Builder().url(currentUrl).header("user-agent", userAgent).get().build()
-            val nextUrl: HttpUrl? = hopClient.newCall(request).execute().use { response ->
-                if (response.code in REDIRECT_CODES) {
-                    val location = response.header("location")
-                        ?: throw IllegalStateException("Redirect without Location header for $currentUrl")
-                    if (++redirects > MAX_REDIRECTS) {
-                        throw IllegalStateException("Too many redirects (max $MAX_REDIRECTS)")
+            val call = hopClient.newCall(request)
+            val response = call.awaitCancellable()
+            val hopResult: Any = withCallCancellation(call, response) {
+                response.use { res ->
+                    if (res.code in REDIRECT_CODES) {
+                        val location = res.header("location")
+                            ?: throw IllegalStateException("Redirect without Location header for $currentUrl")
+                        if (++redirects > MAX_REDIRECTS) {
+                            throw IllegalStateException("Too many redirects (max $MAX_REDIRECTS)")
+                        }
+                        val resolved = currentUrl.resolve(location)
+                            ?: throw IllegalArgumentException("Invalid redirect URL: $location")
+                        if (resolved.scheme != "http" && resolved.scheme != "https") {
+                            throw IllegalArgumentException("Blocked redirect scheme: ${resolved.scheme}")
+                        }
+                        return@withCallCancellation resolved
                     }
-                    val resolved = currentUrl.resolve(location)
-                        ?: throw IllegalArgumentException("Invalid redirect URL: $location")
-                    if (resolved.scheme != "http" && resolved.scheme != "https") {
-                        throw IllegalArgumentException("Blocked redirect scheme: ${resolved.scheme}")
+                    if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code} for $currentUrl")
+                    val type = res.header("content-type").orEmpty()
+                    val source = res.body?.source() ?: return@withCallCancellation "(empty response)"
+                    source.request(MAX_BYTES)
+                    val bytes = source.buffer.readByteArray(minOf(source.buffer.size, MAX_BYTES))
+                    val text = bytes.decodeToString()
+                    val readable = if (type.contains("html") || text.trimStart().startsWith("<")) {
+                        val doc = Jsoup.parse(text, currentUrl.toString())
+                        doc.select("script, style, noscript, svg, nav, footer, header, form").remove()
+                        val title = doc.title()
+                        val body = doc.body()?.wholeText()?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString("\n").orEmpty()
+                        if (title.isNotBlank()) "# $title\n\n$body" else body
+                    } else {
+                        text
                     }
-                    return@use resolved
+                    readable.take(MAX_CHARS) + if (readable.length > MAX_CHARS) "\n\n[truncated]" else ""
                 }
-                if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code} for $currentUrl")
-                val type = response.header("content-type").orEmpty()
-                val source = response.body?.source() ?: return@withContext "(empty response)"
-                source.request(MAX_BYTES)
-                val bytes = source.buffer.readByteArray(minOf(source.buffer.size, MAX_BYTES))
-                val text = bytes.decodeToString()
-                val readable = if (type.contains("html") || text.trimStart().startsWith("<")) {
-                    val doc = Jsoup.parse(text, currentUrl.toString())
-                    doc.select("script, style, noscript, svg, nav, footer, header, form").remove()
-                    val title = doc.title()
-                    val body = doc.body()?.wholeText()?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString("\n").orEmpty()
-                    if (title.isNotBlank()) "# $title\n\n$body" else body
-                } else {
-                    text
-                }
-                return@withContext readable.take(MAX_CHARS) + if (readable.length > MAX_CHARS) "\n\n[truncated]" else ""
             }
-            if (nextUrl != null) currentUrl = nextUrl
+            if (hopResult is HttpUrl) currentUrl = hopResult
+            else return@withContext hopResult as String
         }
         @Suppress("UNREACHABLE_CODE")
         ""

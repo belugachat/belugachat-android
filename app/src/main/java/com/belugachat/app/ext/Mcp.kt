@@ -3,7 +3,11 @@ package com.belugachat.app.ext
 import com.belugachat.app.BuildConfig
 import com.belugachat.app.llm.Http
 import com.belugachat.app.llm.SseParser
+import com.belugachat.app.llm.awaitCancellable
+import com.belugachat.app.llm.withCallCancellation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -98,7 +102,7 @@ class McpClient(
 
     private class SessionExpired : Exception()
 
-    private fun initialize() {
+    private suspend fun initialize() {
         val result = request("initialize", buildJsonObject {
             put("protocolVersion", "2025-06-18")
             put("capabilities", JsonObject(emptyMap()))
@@ -120,12 +124,14 @@ class McpClient(
         return builder.build()
     }
 
-    private fun notify(method: String) {
+    private suspend fun notify(method: String) {
         val body = buildJsonObject { put("jsonrpc", "2.0"); put("method", method) }
-        http.newCall(baseRequest(body)).execute().close()
+        val call = http.newCall(baseRequest(body))
+        val response = call.awaitCancellable()
+        response.close()
     }
 
-    private fun request(method: String, params: JsonObject?, initializing: Boolean = false): JsonObject {
+    private suspend fun request(method: String, params: JsonObject?, initializing: Boolean = false): JsonObject {
         val id = nextId++
         val body = buildJsonObject {
             put("jsonrpc", "2.0")
@@ -133,27 +139,33 @@ class McpClient(
             put("method", method)
             if (params != null) put("params", params)
         }
-        http.newCall(baseRequest(body)).execute().use { response ->
-            if (response.code == 404 && sessionId != null && !initializing) throw SessionExpired()
-            if (!response.isSuccessful) {
-                val text = response.body?.string().orEmpty().take(300)
-                val hint = if (response.code == 401 || response.code == 403) " Check the server's auth headers." else ""
-                throw McpException("MCP server returned HTTP ${response.code}.$hint ${text}".trim())
-            }
-            if (initializing) response.header("mcp-session-id")?.let { sessionId = it }
-            val contentType = response.header("content-type").orEmpty()
-            val source = response.body?.source() ?: throw McpException("Empty response from MCP server")
-            if (contentType.contains("text/event-stream")) {
-                val parser = SseParser()
-                while (true) {
-                    val line = source.readUtf8Line() ?: break
-                    val event = parser.feed(line) ?: continue
-                    match(event.data, id)?.let { return it }
+        val call = http.newCall(baseRequest(body))
+        val response = call.awaitCancellable()
+        return withCallCancellation(call, response) {
+            response.use { res ->
+                if (res.code == 404 && sessionId != null && !initializing) throw SessionExpired()
+                if (!res.isSuccessful) {
+                    val text = res.body?.string().orEmpty().take(300)
+                    val hint = if (res.code == 401 || res.code == 403) " Check the server's auth headers." else ""
+                    throw McpException("MCP server returned HTTP ${res.code}.$hint ${text}".trim())
                 }
-                parser.flush()?.let { event -> match(event.data, id)?.let { return it } }
-                throw McpException("MCP server closed the stream without answering $method")
+                if (initializing) res.header("mcp-session-id")?.let { sessionId = it }
+                val contentType = res.header("content-type").orEmpty()
+                val source = res.body?.source() ?: throw McpException("Empty response from MCP server")
+                if (contentType.contains("text/event-stream")) {
+                    val parser = SseParser()
+                    val ctx = currentCoroutineContext()
+                    while (true) {
+                        ctx.ensureActive()
+                        val line = source.readUtf8Line() ?: break
+                        val event = parser.feed(line) ?: continue
+                        match(event.data, id)?.let { return@withCallCancellation it }
+                    }
+                    parser.flush()?.let { event -> match(event.data, id)?.let { return@withCallCancellation it } }
+                    throw McpException("MCP server closed the stream without answering $method")
+                }
+                match(source.readUtf8(), id) ?: throw McpException("MCP server sent no result for $method")
             }
-            return match(source.readUtf8(), id) ?: throw McpException("MCP server sent no result for $method")
         }
     }
 

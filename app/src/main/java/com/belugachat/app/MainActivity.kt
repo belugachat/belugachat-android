@@ -22,7 +22,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             val settings by container.settings.settings.collectAsState(AppSettings())
-            BelugaChatTheme(settings.theme) {
+            BelugaChatTheme(
+                mode = settings.theme,
+                accent = settings.accent,
+                textScale = settings.textScale,
+                highContrast = settings.highContrast,
+                pureBlack = settings.pureBlack,
+            ) {
                 AppNav(chat, manage)
             }
         }

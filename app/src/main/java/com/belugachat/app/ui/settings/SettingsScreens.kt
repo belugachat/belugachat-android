@@ -29,6 +29,8 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Tune
@@ -39,7 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,7 +52,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -61,7 +61,9 @@ import com.belugachat.app.ui.components.Card
 import com.belugachat.app.ui.components.ListRow
 import com.belugachat.app.ui.components.SectionLabel
 import com.belugachat.app.ui.components.SubScreen
+import com.belugachat.app.ui.theme.AccentPalettes
 import com.belugachat.app.update.UpdateState
+import kotlin.math.roundToInt
 
 @Composable
 fun rememberNotices(vm: ManageViewModel): SnackbarHostState {
@@ -77,9 +79,10 @@ fun SettingsHome(vm: ManageViewModel, onBack: () -> Unit, navigate: (String) -> 
     val models by vm.models.collectAsState()
     val servers by vm.servers.collectAsState()
     val skills by vm.skills.collectAsState()
+    val memories by vm.memories.collectAsState()
+    val agents by vm.agents.collectAsState()
     val settings by vm.settings.collectAsState()
     val updateState by vm.updateState.collectAsState()
-    var theme by remember { mutableStateOf(false) }
     var showLicense by remember { mutableStateOf(false) }
 
     fun openUrl(url: String) {
@@ -102,6 +105,20 @@ fun SettingsHome(vm: ManageViewModel, onBack: () -> Unit, navigate: (String) -> 
             Card {
                 ListRow("Default system prompt", settings.systemPrompt.lineSequence().first().take(60), Icons.Outlined.Tune, onClick = { navigate("prompt") })
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                ListRow(
+                    "Saved agents",
+                    if (agents.isEmpty()) "Create reusable instruction presets" else "${agents.size} saved",
+                    Icons.Outlined.SmartToy,
+                    onClick = { navigate("agents") },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                ListRow(
+                    "Memory",
+                    "${if (settings.memoryEnabled) "On" else "Off"} · ${memories.size} saved",
+                    Icons.Outlined.Psychology,
+                    onClick = { navigate("memory") },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 ListRow("Tools", "Web search, web fetch, time, MCP tools", Icons.Outlined.Build, onClick = { navigate("tools") })
             }
             SectionLabel("Extensions")
@@ -118,7 +135,9 @@ fun SettingsHome(vm: ManageViewModel, onBack: () -> Unit, navigate: (String) -> 
             }
             SectionLabel("App")
             Card {
-                ListRow("Appearance", when (settings.theme) { "dark" -> "Dark"; "light" -> "Light"; else -> "System default" }, Icons.Outlined.Palette, onClick = { theme = true })
+                val themeLabel = when (settings.theme) { "dark" -> "Dark"; "light" -> "Light"; else -> "System" }
+                val appearanceSummary = "$themeLabel · ${AccentPalettes.labelFor(settings.accent)} · ${(settings.textScale * 100).roundToInt()}%"
+                ListRow("Appearance", appearanceSummary, Icons.Outlined.Palette, onClick = { navigate("appearance") })
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 ListRow("Analytics", "Tokens, activity and model breakdown", Icons.Outlined.Analytics, onClick = { navigate("analytics") })
             }
@@ -173,27 +192,6 @@ fun SettingsHome(vm: ManageViewModel, onBack: () -> Unit, navigate: (String) -> 
             }
             Spacer(Modifier.size(32.dp))
         }
-    }
-
-    if (theme) {
-        AlertDialog(
-            onDismissRequest = { theme = false },
-            title = { Text("Appearance") },
-            text = {
-                Column {
-                    listOf("system" to "System default", "light" to "Light", "dark" to "Dark").forEach { (value, label) ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable { vm.setTheme(value); theme = false }.padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = settings.theme == value, onClick = { vm.setTheme(value); theme = false })
-                            Text(label)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { theme = false }) { Text("Done") } },
-        )
     }
 
     if (showLicense) {

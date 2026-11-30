@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
@@ -85,7 +86,7 @@ import com.belugachat.app.data.ToolStatus
 import com.belugachat.app.data.plainText
 import com.belugachat.app.ui.markdown.Markdown
 import com.belugachat.app.ui.theme.LocalDarkTheme
-import com.belugachat.app.ui.theme.MonoStyle
+import com.belugachat.app.ui.theme.LocalMonoStyle
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -403,6 +404,10 @@ private fun toolSummary(call: Part.ToolCall): Pair<ImageVector, String> {
         "web_fetch" -> Icons.Outlined.Language to "Read ${arg("url").orEmpty().removePrefix("https://").removePrefix("http://").take(60)}"
         "current_time" -> Icons.Outlined.Schedule to "Checked the time"
         "view_skill" -> Icons.Outlined.AutoStories to "Loaded skill ${arg("name").orEmpty()}${arg("file")?.let { " · $it" }.orEmpty()}"
+        "save_skill" -> Icons.Outlined.AutoStories to "Saved skill @${arg("name").orEmpty().removePrefix("@")}"
+        "save_memory" -> Icons.Outlined.Psychology to (arg("content")?.take(44)?.let { "Remembered: $it" } ?: "Saved memory")
+        "search_memory" -> Icons.Outlined.Psychology to (arg("query")?.takeIf { it.isNotBlank() }?.let { "Searched memories for “$it”" } ?: "Checked memories")
+        "delete_memory" -> Icons.Outlined.Psychology to "Forgot a memory"
         "spawn_subagent" -> {
             val label = arg("role")?.takeIf { it.isNotBlank() }
                 ?: arg("task")?.replace(Regex("\\s+"), " ")?.take(48)?.takeIf { it.isNotBlank() }
@@ -442,7 +447,7 @@ private fun ToolCard(call: Part.ToolCall, onApprove: (Part.ToolCall, Boolean, Bo
         if (awaiting) {
             Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
                 Text("Allow ${call.name} to run?", style = MaterialTheme.typography.bodyMedium)
-                Text(call.arguments.take(300), style = MonoStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
+                Text(call.arguments.take(300), style = LocalMonoStyle.current, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { onApprove(call, false, false) }) { Text("Deny") }
                     Button(onClick = { onApprove(call, true, false) }) { Text("Allow") }
@@ -453,11 +458,11 @@ private fun ToolCard(call: Part.ToolCall, onApprove: (Part.ToolCall, Boolean, Bo
         AnimatedVisibility(expanded) {
             Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Input", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(call.arguments, style = MonoStyle)
+                Text(call.arguments, style = LocalMonoStyle.current)
                 call.result?.let {
                     Text("Result", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Box(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
-                        SelectionContainer { Text(it.take(6000), style = MonoStyle, color = if (call.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) }
+                        SelectionContainer { Text(it.take(6000), style = LocalMonoStyle.current, color = if (call.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) }
                     }
                 }
             }

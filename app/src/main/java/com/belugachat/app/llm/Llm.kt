@@ -1,14 +1,28 @@
 package com.belugachat.app.llm
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
+import okhttp3.Response
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resumeWithException
 
 /** Provider-neutral content block sent to a model. */
 sealed interface Content {
@@ -59,7 +73,65 @@ object Http {
             .writeTimeout(2, TimeUnit.MINUTES)
             .build()
     }
+
+    /** Cancels an OkHttp call (and optional response) off the caller thread to avoid NetworkOnMainThreadException. */
+    fun cancelCallAsync(call: Call, response: Response? = null) {
+        runCatching {
+            client.dispatcher.executorService.execute {
+                runCatching { call.cancel() }
+                runCatching { response?.close() }
+            }
+        }.onFailure {
+            runCatching { call.cancel() }
+            runCatching { response?.close() }
+        }
+    }
 }
+
+/** Awaits an OkHttp [Call] asynchronously and cancels it immediately on coroutine cancellation. */
+@OptIn(ExperimentalCoroutinesApi::class)
+suspend fun Call.awaitCancellable(): Response = suspendCancellableCoroutine { cont ->
+    cont.invokeOnCancellation { Http.cancelCallAsync(this) }
+    enqueue(
+        object : Callback {
+            override fun onResponse(call: Call, response: Response) {
+                if (cont.isActive) {
+                    cont.resume(response) { _, value, _ -> runCatching { value.close() } }
+                } else {
+                    runCatching { response.close() }
+                }
+            }
+
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) {
+                    cont.resumeWithException(e)
+                }
+            }
+        },
+    )
+}
+
+/** Runs [block] while watching for coroutine cancellation so blocking socket reads unblock immediately. */
+suspend fun <T> withCallCancellation(call: Call, response: Response? = null, block: suspend () -> T): T =
+    coroutineScope {
+        val cancelWatcher = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                Http.cancelCallAsync(call, response)
+            }
+        }
+        try {
+            block()
+        } catch (e: IOException) {
+            if (!currentCoroutineContext().isActive) {
+                throw CancellationException("Cancelled", e)
+            }
+            throw e
+        } finally {
+            cancelWatcher.cancel()
+        }
+    }
 
 /** Pulls a human-readable message out of a provider error body. */
 fun errorMessage(status: Int, body: String): String {
